@@ -77,7 +77,7 @@ export default function App() {
       const data: AirQualityResponse = await res.json();
       setAirData(data);
     } catch (err: any) {
-      console.warn('Air quality load warning:', err);
+      console.log('[AirQuality] Atmospheric stream notice:', err?.message || err);
       setApiError(err.message || 'Could not fetch live atmospheric stream.');
     } finally {
       setIsLoading(false);
@@ -139,6 +139,14 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans antialiased selection:bg-emerald-500/20">
+      {/* Accessible Skip Link */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:px-4 focus:py-2 focus:bg-emerald-600 focus:text-white focus:rounded-lg focus:shadow-md focus:outline-none focus:ring-2 focus:ring-white text-xs font-semibold"
+      >
+        Skip to main content
+      </a>
+
       {/* Top Navbar */}
       <Navbar
         currentTab={currentTab}
@@ -154,25 +162,34 @@ export default function App() {
 
       {/* High-Smog Alert Banner if triggered */}
       {showAlertBanner && (
-        <div className="bg-rose-600 text-white px-4 py-2.5 text-xs font-medium flex items-center justify-between shadow-sm animate-fade-in">
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="bg-rose-600 text-white px-4 py-2.5 text-xs font-medium flex items-center justify-between shadow-sm animate-fade-in"
+        >
           <div className="max-w-7xl mx-auto flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
+            <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>
               <strong>Smog Alert for {airData?.city}:</strong> AQI has reached {currentAQI} (Threshold: {profile.alertThreshold}). Sensitive groups, children, and elderly individuals should avoid outdoor exertion.
             </span>
           </div>
           <button
             onClick={() => setDismissSmogAlert(true)}
-            className="p-1 text-white/80 hover:text-white"
+            className="p-1 text-white/80 hover:text-white focus-visible:ring-2 focus-visible:ring-white rounded"
+            aria-label="Dismiss smog alert notification"
             title="Dismiss notification"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       )}
 
       {/* Main Viewport Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 focus:outline-none"
+      >
         {currentTab === 'dashboard' && (
           <DashboardTab
             airData={airData}

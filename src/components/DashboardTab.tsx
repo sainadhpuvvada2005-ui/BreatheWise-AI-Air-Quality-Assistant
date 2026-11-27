@@ -29,6 +29,7 @@ import {
   ReferenceLine,
 } from 'recharts';
 import { PersonalizedHealthCard } from './PersonalizedHealthCard';
+import { AirQualityMap } from './AirQualityMap';
 
 interface DashboardTabProps {
   airData: AirQualityResponse | null;
@@ -431,7 +432,14 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         onNavigateTab={onNavigateTab}
       />
 
-      {/* 4. Diurnal 24-Hour Smog & AQI Trend Chart */}
+      {/* 4. Interactive OpenStreetMap Air Monitoring Network */}
+      <AirQualityMap
+        airData={airData}
+        standard={standard}
+        onOpenLocation={onOpenLocation}
+      />
+
+      {/* 5. Diurnal 24-Hour Smog & AQI Trend Chart */}
       <section className="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2">
           <div>

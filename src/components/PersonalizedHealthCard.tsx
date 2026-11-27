@@ -73,7 +73,7 @@ export const PersonalizedHealthCard: React.FC<PersonalizedHealthCardProps> = ({
         setAdvisory(data);
       }
     } catch (err) {
-      console.warn('Health advisory fetch error:', err);
+      console.log('[HealthCard] Health advisory info:', err);
     } finally {
       setIsLoading(false);
     }

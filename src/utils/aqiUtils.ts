@@ -324,3 +324,34 @@ export const TRANSIT_MODES = [
     isZeroDirectEmission: true,
   },
 ];
+
+// Helper to calculate Indian CPCB NAQI from PM2.5 and PM10
+export function calculateIndianAQI(pm25: number, pm10: number): { aqi: number; category: string; primary: string } {
+  let aqi25 = 0;
+  if (pm25 <= 30) aqi25 = (50 / 30) * pm25;
+  else if (pm25 <= 60) aqi25 = 50 + ((100 - 50) / (60 - 30)) * (pm25 - 30);
+  else if (pm25 <= 90) aqi25 = 100 + ((200 - 100) / (90 - 60)) * (pm25 - 60);
+  else if (pm25 <= 120) aqi25 = 200 + ((300 - 200) / (120 - 90)) * (pm25 - 90);
+  else if (pm25 <= 250) aqi25 = 300 + ((400 - 300) / (250 - 120)) * (pm25 - 120);
+  else aqi25 = 400 + ((500 - 400) / (380 - 250)) * (pm25 - 250);
+
+  let aqi10 = 0;
+  if (pm10 <= 50) aqi10 = pm10;
+  else if (pm10 <= 100) aqi10 = 50 + ((100 - 50) / (100 - 50)) * (pm10 - 50);
+  else if (pm10 <= 250) aqi10 = 100 + ((200 - 100) / (250 - 100)) * (pm10 - 100);
+  else if (pm10 <= 350) aqi10 = 200 + ((300 - 200) / (350 - 250)) * (pm10 - 250);
+  else if (pm10 <= 430) aqi10 = 300 + ((400 - 300) / (430 - 350)) * (pm10 - 350);
+  else aqi10 = 400 + ((500 - 400) / (550 - 430)) * (pm10 - 430);
+
+  const maxVal = Math.round(Math.max(aqi25, aqi10));
+  const primary = aqi25 >= aqi10 ? 'PM2.5' : 'PM10';
+
+  let category = 'Good';
+  if (maxVal > 400) category = 'Severe';
+  else if (maxVal > 300) category = 'Very Poor';
+  else if (maxVal > 200) category = 'Poor';
+  else if (maxVal > 100) category = 'Moderate';
+  else if (maxVal > 50) category = 'Satisfactory';
+
+  return { aqi: maxVal, category, primary };
+}

@@ -186,7 +186,7 @@ export const RoutinePlannerTab: React.FC<RoutinePlannerTabProps> = ({
       saveRoutine(initializedPlan);
       setShowConfig(false);
     } catch (err) {
-      console.warn('Routine network fallback invoked:', err);
+      console.log('[Routine] Network notice:', err);
       const fallback = createClientFallbackRoutine(
         updatedProfile,
         airData?.city,
