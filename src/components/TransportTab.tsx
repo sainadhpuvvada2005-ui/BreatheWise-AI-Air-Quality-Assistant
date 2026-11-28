@@ -136,6 +136,7 @@ export const TransportTab: React.FC<TransportTabProps> = ({ onNavigateTab }) => 
               max="60"
               step="1"
               value={distanceKm}
+              aria-label="One-way commute distance in kilometers"
               onChange={(e) => setDistanceKm(parseInt(e.target.value) || 1)}
               className="w-full accent-emerald-600 cursor-pointer"
             />
@@ -161,6 +162,7 @@ export const TransportTab: React.FC<TransportTabProps> = ({ onNavigateTab }) => 
               max="20"
               step="1"
               value={tripsPerWeek}
+              aria-label="Weekly trip frequency"
               onChange={(e) => setTripsPerWeek(parseInt(e.target.value) || 1)}
               className="w-full accent-emerald-600 cursor-pointer"
             />

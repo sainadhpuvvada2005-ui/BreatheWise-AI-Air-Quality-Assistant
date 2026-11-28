@@ -96,10 +96,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+              <label htmlFor="settings-user-name" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
                 Your Name
               </label>
               <input
+                id="settings-user-name"
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -108,10 +109,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+              <label htmlFor="settings-occupation" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
                 Occupation / Daily Status
               </label>
               <select
+                id="settings-occupation"
                 value={occupation}
                 onChange={(e) => setOccupation(e.target.value)}
                 className="w-full text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2.5 text-slate-900 dark:text-white"
@@ -125,10 +127,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+              <label htmlFor="settings-household" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
                 Household Vulnerability Group
               </label>
               <select
+                id="settings-household"
                 value={householdType}
                 onChange={(e) => setHouseholdType(e.target.value)}
                 className="w-full text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2.5 text-slate-900 dark:text-white"
@@ -141,10 +144,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+              <label htmlFor="settings-workout" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
                 Preferred Exercise Hour
               </label>
               <select
+                id="settings-workout"
                 value={workoutPreference}
                 onChange={(e) => setWorkoutPreference(e.target.value)}
                 className="w-full text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2.5 text-slate-900 dark:text-white"
@@ -166,10 +170,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+              <label htmlFor="settings-default-city" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
                 Default City on Launch
               </label>
               <select
+                id="settings-default-city"
                 value={defaultCity}
                 onChange={(e) => setDefaultCity(e.target.value)}
                 className="w-full text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-2.5 text-slate-900 dark:text-white"
@@ -216,19 +221,21 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           {/* Alert Threshold Slider */}
           <div className="space-y-2 pt-2">
             <div className="flex justify-between text-xs">
-              <span className="font-medium text-slate-600 dark:text-slate-400">
+              <label htmlFor="settings-alert-threshold" className="font-medium text-slate-600 dark:text-slate-400">
                 Smog Alert Notification Threshold
-              </span>
+              </label>
               <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
                 AQI {alertThreshold}
               </span>
             </div>
             <input
+              id="settings-alert-threshold"
               type="range"
               min="50"
               max="350"
               step="10"
               value={alertThreshold}
+              aria-label="Smog Alert Notification Threshold"
               onChange={(e) => setAlertThreshold(parseInt(e.target.value) || 150)}
               className="w-full accent-emerald-600 cursor-pointer"
             />

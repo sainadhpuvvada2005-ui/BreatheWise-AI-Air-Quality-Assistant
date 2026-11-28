@@ -37,7 +37,7 @@ interface DashboardTabProps {
   profile: UserProfile;
   standard: AQIStandard;
   onOpenLocation: () => void;
-  onNavigateTab: (tab: string) => void;
+  onNavigateTab: (tab: string, initialPrompt?: string) => void;
   onToggleStandard: (std: AQIStandard) => void;
 }
 
@@ -495,8 +495,8 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                     color: '#fff',
                     fontSize: '12px',
                   }}
-                  formatter={(value: any, name: any) => [
-                    `${value} ${name === 'pm25' ? 'µg/m³' : ''}`,
+                  formatter={(value: unknown, name: unknown) => [
+                    `${String(value ?? '')} ${name === 'pm25' ? 'µg/m³' : ''}`,
                     name === 'aqi' ? 'Air Quality Index' : 'PM2.5 Particle Load',
                   ]}
                 />

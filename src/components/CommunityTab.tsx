@@ -177,7 +177,8 @@ export const CommunityTab: React.FC = () => {
                     {ch.joined && !ch.completed && (
                       <button
                         onClick={() => toggleJoin(ch.id)}
-                        className="text-xs text-slate-400 hover:text-rose-500 transition-colors"
+                        aria-label={`Leave ${ch.title} challenge`}
+                        className="text-xs text-slate-400 hover:text-rose-500 transition-colors focus-visible:ring-2 focus-visible:ring-rose-500 rounded px-1"
                       >
                         Leave
                       </button>

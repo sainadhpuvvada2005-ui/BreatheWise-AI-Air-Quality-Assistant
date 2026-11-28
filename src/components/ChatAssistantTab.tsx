@@ -21,6 +21,8 @@ interface ChatAssistantTabProps {
   airData: AirQualityResponse | null;
   profile: UserProfile;
   standard: AQIStandard;
+  initialPrompt?: string;
+  onClearInitialPrompt?: () => void;
 }
 
 interface ChatMessage {
@@ -43,6 +45,8 @@ export const ChatAssistantTab: React.FC<ChatAssistantTabProps> = ({
   airData,
   profile,
   standard,
+  initialPrompt,
+  onClearInitialPrompt,
 }) => {
   const current = airData?.current;
   const aqiVal = current
@@ -79,6 +83,15 @@ How can I help you and your family navigate air quality and low-emission choices
   useEffect(() => {
     scrollToBottom();
   }, [messages, isLoading]);
+
+  useEffect(() => {
+    if (initialPrompt && initialPrompt.trim().length > 0) {
+      handleSendMessage(initialPrompt);
+      if (onClearInitialPrompt) {
+        onClearInitialPrompt();
+      }
+    }
+  }, [initialPrompt]);
 
   const handleSendMessage = async (textToSend?: string) => {
     const query = (textToSend || input).trim();
@@ -138,12 +151,13 @@ How can I help you and your family navigate air quality and low-emission choices
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : 'Network error';
       console.error('Chat error:', err);
       const errorMsg: ChatMessage = {
         id: `err-${Date.now()}`,
         role: 'assistant',
-        text: `**Connection Notice:** I could not reach the server endpoint (${err.message || 'Network error'}). Please verify that the local server is operating or try again in a few moments.`,
+        text: `**Connection Notice:** I could not reach the server endpoint (${errMsg}). Please verify that the local server is operating or try again in a few moments.`,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       setMessages((prev) => [...prev, errorMsg]);

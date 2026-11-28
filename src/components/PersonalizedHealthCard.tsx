@@ -8,7 +8,6 @@ import {
 import {
   Sparkles,
   ShieldAlert,
-  ShieldCheck,
   Wind,
   Activity,
   HeartPulse,
@@ -22,7 +21,7 @@ import {
 interface PersonalizedHealthCardProps {
   airData: AirQualityResponse | null;
   profile: UserProfile;
-  onNavigateTab: (tab: string) => void;
+  onNavigateTab: (tab: string, initialPrompt?: string) => void;
 }
 
 export const PersonalizedHealthCard: React.FC<PersonalizedHealthCardProps> = ({
@@ -72,8 +71,8 @@ export const PersonalizedHealthCard: React.FC<PersonalizedHealthCardProps> = ({
         const data: HealthAdvisoryResponse = await res.json();
         setAdvisory(data);
       }
-    } catch (err) {
-      console.log('[HealthCard] Health advisory info:', err);
+    } catch {
+      // Handled gracefully via fallback
     } finally {
       setIsLoading(false);
     }
@@ -123,25 +122,43 @@ export const PersonalizedHealthCard: React.FC<PersonalizedHealthCardProps> = ({
   const getTierIcon = (cat: string) => {
     switch (cat) {
       case 'respiratory':
-        return <ShieldAlert className="w-4 h-4 text-rose-500 shrink-0" />;
+        return <ShieldAlert className="w-4 h-4 text-rose-500 shrink-0" aria-hidden="true" />;
       case 'ventilation':
-        return <Wind className="w-4 h-4 text-teal-500 shrink-0" />;
+        return <Wind className="w-4 h-4 text-teal-500 shrink-0" aria-hidden="true" />;
       case 'exertion':
-        return <Activity className="w-4 h-4 text-blue-500 shrink-0" />;
+        return <Activity className="w-4 h-4 text-blue-500 shrink-0" aria-hidden="true" />;
       default:
-        return <HeartPulse className="w-4 h-4 text-purple-500 shrink-0" />;
+        return <HeartPulse className="w-4 h-4 text-purple-500 shrink-0" aria-hidden="true" />;
     }
   };
 
+  const handleAskFollowUpOnTier = (tier: HealthTierItem) => {
+    const city = airData?.city || 'my city';
+    let prompt = '';
+    if (tier.category === 'respiratory') {
+      prompt = `For ${city} at AQI ${aqiVal} (PM2.5: ${current?.pm25 ?? 0} µg/m³), what specific respirator certifications (N95 vs FFP2 vs KN95) and airtight seal fitting techniques should I follow?`;
+    } else if (tier.category === 'ventilation') {
+      prompt = `What is the optimal indoor ventilation timing for ${city} today considering diurnal winter temperature inversions? When should I keep windows sealed vs open?`;
+    } else if (tier.category === 'exertion') {
+      prompt = `I usually exercise during the ${profile.workoutPreference || 'evening'}. How should I adjust my cardiovascular workout routine in ${city} at current AQI ${aqiVal}?`;
+    } else {
+      prompt = `What specific environmental health precautions should I take for ${profile.householdType || 'vulnerable family members'} in ${city} right now?`;
+    }
+    onNavigateTab('assistant', prompt);
+  };
+
   return (
-    <section className={`relative overflow-hidden rounded-2xl bg-white dark:bg-slate-900 border ${riskStyle.border} shadow-sm transition-colors`}>
+    <section
+      aria-label="Personalized Health Recommendations"
+      className={`relative overflow-hidden rounded-2xl bg-white dark:bg-slate-900 border ${riskStyle.border} shadow-sm transition-colors`}
+    >
       {/* Top Banner Header */}
       <div className={`p-6 sm:p-7 border-b border-slate-100 dark:border-slate-800/80 bg-gradient-to-r ${riskStyle.gradient}`}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex items-center gap-2">
               <span className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400">
-                <Sparkles className="w-4 h-4" />
+                <Sparkles className="w-4 h-4" aria-hidden="true" />
               </span>
               <h2 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white">
                 Personalized Health Recommendations
@@ -158,7 +175,7 @@ export const PersonalizedHealthCard: React.FC<PersonalizedHealthCardProps> = ({
 
             {advisory?.lifestyleFocus && (
               <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 pt-0.5">
-                <Info className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <Info className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
                 <span>{advisory.lifestyleFocus}</span>
               </div>
             )}
@@ -174,17 +191,18 @@ export const PersonalizedHealthCard: React.FC<PersonalizedHealthCardProps> = ({
             <button
               onClick={fetchAdvisory}
               disabled={isLoading}
+              aria-label="Regenerate context-aware health recommendations"
               title="Regenerate context-aware advice"
-              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors disabled:opacity-50"
+              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-emerald-500"
             >
-              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-emerald-500' : ''}`} />
+              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-emerald-500' : ''}`} aria-hidden="true" />
             </button>
           </div>
         </div>
       </div>
 
       {/* 4-Pillar Tiered Guidance Grid */}
-      <div className="p-6 sm:p-7">
+      <div className="p-6 sm:p-7 space-y-6">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
           {(advisory?.tiers || []).map((tier: HealthTierItem) => (
             <div
@@ -195,9 +213,9 @@ export const PersonalizedHealthCard: React.FC<PersonalizedHealthCardProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     {getTierIcon(tier.category)}
-                    <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                    <h3 className="text-xs font-semibold text-slate-900 dark:text-white truncate">
                       {tier.title}
-                    </span>
+                    </h3>
                   </div>
                 </div>
 
@@ -210,32 +228,48 @@ export const PersonalizedHealthCard: React.FC<PersonalizedHealthCardProps> = ({
                 </p>
               </div>
 
-              <div className="pt-2 border-t border-slate-200/60 dark:border-slate-700/60">
+              <div className="space-y-2 pt-2 border-t border-slate-200/60 dark:border-slate-700/60">
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
                   <strong className="text-slate-600 dark:text-slate-300">Why: </strong>
                   {tier.reason}
                 </p>
+
+                <button
+                  onClick={() => handleAskFollowUpOnTier(tier)}
+                  aria-label={`Ask AI Follow-up about ${tier.title}`}
+                  className="w-full mt-1.5 py-1 px-2 text-[11px] font-medium text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 rounded-lg flex items-center justify-center gap-1 transition-colors focus-visible:ring-2 focus-visible:ring-emerald-500"
+                >
+                  <MessageSquare className="w-3 h-3" aria-hidden="true" />
+                  <span>Ask AI Follow-up</span>
+                  <ChevronRight className="w-3 h-3" aria-hidden="true" />
+                </button>
               </div>
             </div>
           ))}
         </div>
 
-        {/* Action Footer */}
-        <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+        {/* Action Footer with Exposure vs Emission clarity and Medical Disclaimer */}
+        <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
-            <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0" aria-hidden="true" />
             <span>
               Real-time atmospheric synthesis for {airData?.city} (AQI {aqiVal}, PM2.5: {current?.pm25 ?? 0} µg/m³).
             </span>
           </div>
 
           <button
-            onClick={() => onNavigateTab('assistant')}
-            className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-semibold hover:underline self-start sm:self-auto"
+            onClick={() =>
+              onNavigateTab(
+                'assistant',
+                `Can you provide a deep-dive clinical explanation of today's atmospheric threat in ${airData?.city} for my household?`
+              )
+            }
+            aria-label="Ask AI Assistant for deeper clinical explanations"
+            className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-semibold hover:underline self-start sm:self-auto focus-visible:ring-2 focus-visible:ring-emerald-500"
           >
-            <MessageSquare className="w-3.5 h-3.5" />
+            <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Ask AI Assistant for deeper clinical explanations</span>
-            <ChevronRight className="w-3 h-3" />
+            <ChevronRight className="w-3 h-3" aria-hidden="true" />
           </button>
         </div>
       </div>

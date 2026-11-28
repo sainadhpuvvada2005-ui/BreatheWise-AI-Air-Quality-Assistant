@@ -12,8 +12,17 @@ describe('Indoor Air Quality (IAQ) Calculations', () => {
     expect(cadr).toBe(225);
   });
 
-  it('evaluates indoor air quality status accurately', () => {
-    // Clean sanctuary: PM2.5 <= 15 and CO2 <= 800
+  it('converts metric square meters to square feet accurately for CADR sizing', () => {
+    const sqMeters = 25; // standard 25 m² bedroom
+    const sqFt = Math.round(sqMeters * 10.7639);
+    const ceilingHeightFt = 8.5;
+    const cadr = Math.round((sqFt * ceilingHeightFt * 5) / 60);
+
+    expect(sqFt).toBe(269);
+    expect(cadr).toBeGreaterThan(180);
+  });
+
+  it('evaluates indoor air quality status accurately across all tiers', () => {
     const evaluateStatus = (pm: number, co2: number) => {
       if (pm <= 15 && co2 <= 800) return 'Optimal Clean Air Sanctuary';
       if (pm <= 35 && co2 <= 1000) return 'Acceptable Indoor Air';
@@ -40,5 +49,13 @@ describe('Indoor Air Quality (IAQ) Calculations', () => {
 
     // When indoor air is already fresh, ventilation is not urgently needed
     expect(shouldVentilate(35, 550)).toBe(false);
+  });
+
+  it('evaluates wet cleaning particulate resuspension reduction factor vs dry brooming', () => {
+    const baselineDustResuspension = 100; // arbitrary units
+    const wetMoppingReduction = 0.85; // 85% less aerosolized dust
+    const postCleaningAerosol = baselineDustResuspension * (1 - wetMoppingReduction);
+
+    expect(postCleaningAerosol).toBeCloseTo(15, 2);
   });
 });

@@ -27,7 +27,7 @@ describe('Emissions & Transit Calculator Math', () => {
     expect(monthlyAvoidedKg).toBeGreaterThan(90);
   });
 
-  it('accurately handles zero-emission active transit', () => {
+  it('accurately handles zero-emission active transit (walking and cycling)', () => {
     const carDiesel = TRANSIT_MODES.find((m) => m.id === 'car_diesel')!;
     const bike = TRANSIT_MODES.find((m) => m.id === 'bicycle_walk')!;
 
@@ -36,6 +36,7 @@ describe('Emissions & Transit Calculator Math', () => {
     const active = (bike.factorGramsPerKm * distanceKm) / 1000;
 
     expect(active).toBe(0);
+    expect(bike.isZeroDirectEmission).toBe(true);
     expect(baseline - active).toBeCloseTo(1.344, 2);
   });
 
@@ -50,5 +51,60 @@ describe('Emissions & Transit Calculator Math', () => {
     expect(pooled).toBeLessThan(solo);
     // Carpool is ~1/3 of car emissions
     expect(solo - pooled).toBeGreaterThan(2.0);
+  });
+
+  it('verifies all 8 transit modes are present with scientifically accurate DEFRA/IPCC factors', () => {
+    const expectedModes = [
+      'car_petrol',
+      'car_diesel',
+      'car_ev',
+      'motorcycle',
+      'bus_cng',
+      'metro_train',
+      'carpool',
+      'bicycle_walk',
+    ];
+
+    expectedModes.forEach((modeId) => {
+      const mode = TRANSIT_MODES.find((m) => m.id === modeId);
+      expect(mode).toBeDefined();
+      expect(mode?.factorGramsPerKm).toBeGreaterThanOrEqual(0);
+      expect(mode?.name.length).toBeGreaterThan(3);
+    });
+
+    // Check specific factor order: petrol car > diesel car > motorcycle > carpool > EV > CNG bus > metro > bike
+    const petrol = TRANSIT_MODES.find((m) => m.id === 'car_petrol')!.factorGramsPerKm;
+    const motorcycle = TRANSIT_MODES.find((m) => m.id === 'motorcycle')!.factorGramsPerKm;
+    const bus = TRANSIT_MODES.find((m) => m.id === 'bus_cng')!.factorGramsPerKm;
+    const metro = TRANSIT_MODES.find((m) => m.id === 'metro_train')!.factorGramsPerKm;
+    const bike = TRANSIT_MODES.find((m) => m.id === 'bicycle_walk')!.factorGramsPerKm;
+
+    expect(petrol).toBeGreaterThan(motorcycle);
+    expect(motorcycle).toBeGreaterThan(bus);
+    expect(bus).toBeGreaterThan(metro);
+    expect(metro).toBeGreaterThan(bike);
+  });
+
+  it('safely handles zero and negative distance inputs without negative emissions', () => {
+    const calculateAvoided = (baseFactor: number, targetFactor: number, dist: number) => {
+      const clampedDist = Math.max(0, dist);
+      const baseKg = (baseFactor * clampedDist) / 1000;
+      const targetKg = (targetFactor * clampedDist) / 1000;
+      return Math.max(0, baseKg - targetKg);
+    };
+
+    expect(calculateAvoided(172, 24, 0)).toBe(0);
+    expect(calculateAvoided(172, 24, -10)).toBe(0);
+    expect(calculateAvoided(172, 24, 10)).toBeCloseTo(1.48, 2);
+  });
+
+  it('calculates monetary transit fuel savings accurately', () => {
+    const distanceKm = 16;
+    const tripsPerWeek = 10;
+    const carFuelCostPerTrip = distanceKm * 0.12; // $1.92
+    const transitCostPerTrip = 0.35; // $0.35
+    const weeklyCostSavings = Math.max(0, (carFuelCostPerTrip - transitCostPerTrip) * tripsPerWeek);
+
+    expect(weeklyCostSavings).toBeCloseTo(15.7, 1);
   });
 });

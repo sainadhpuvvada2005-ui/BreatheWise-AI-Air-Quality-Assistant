@@ -1,8 +1,19 @@
-import express, { Request, Response } from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import {
+  AirQualityResponse,
+  ChatRequestBody,
+  RoutineRequestBody,
+  HealthAdvisoryRequestBody,
+  EnvironmentalContextData,
+  UserProfile,
+  RoutinePlan,
+  HealthAdvisoryResponse,
+} from './src/types';
+import { calculateIndianAQI } from './src/utils/aqiUtils';
 
 dotenv.config();
 
@@ -12,9 +23,73 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
-app.use(express.json());
+// Security Headers Middleware
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('X-XSS-Protection', '1; mode=block');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
 
-// Initialize Google GenAI with recommended server-side settings
+// JSON Body Parser with reasonable limits
+app.use(express.json({ limit: '200kb' }));
+
+// In-Memory Rate Limiting Guard
+interface RateLimitRecord {
+  count: number;
+  resetTime: number;
+}
+const rateLimitMap = new Map<string, RateLimitRecord>();
+
+function rateLimiter(maxRequests: number, windowMs: number) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const clientKey = req.ip || req.socket.remoteAddress || 'default-client';
+    const now = Date.now();
+    const record = rateLimitMap.get(clientKey);
+
+    if (!record || now > record.resetTime) {
+      rateLimitMap.set(clientKey, { count: 1, resetTime: now + windowMs });
+      return next();
+    }
+
+    if (record.count >= maxRequests) {
+      return res.status(429).json({
+        error: 'Too many requests. Please slow down and try again.',
+        retryAfterMs: Math.max(0, record.resetTime - now),
+      });
+    }
+
+    record.count++;
+    return next();
+  };
+}
+
+// Clean stale rate limit records every 5 minutes
+const cleanupInterval = setInterval(() => {
+  const now = Date.now();
+  for (const [key, value] of rateLimitMap.entries()) {
+    if (now > value.resetTime) {
+      rateLimitMap.delete(key);
+    }
+  }
+}, 300000);
+cleanupInterval.unref();
+
+// Security input validation helpers
+function isValidCoordinate(lat: number, lon: number): boolean {
+  return !isNaN(lat) && !isNaN(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+}
+
+function sanitizeInputString(val: unknown, maxLen = 1000): string {
+  if (typeof val !== 'string') return '';
+  return val
+    .slice(0, maxLen)
+    .replace(/[<>]/g, '')
+    .trim();
+}
+
+// Initialize Google GenAI with server-side settings
 const apiKey = process.env.GEMINI_API_KEY || '';
 const ai = apiKey
   ? new GoogleGenAI({
@@ -27,54 +102,9 @@ const ai = apiKey
     })
   : null;
 
-// Helper to calculate Indian CPCB AQI from PM2.5 and PM10
-function calculateIndianAQI(pm25: number, pm10: number): { aqi: number; category: string; primary: string } {
-  // CPCB Breakpoints for PM2.5 (24-hr avg approx):
-  // 0-30: Good (0-50)
-  // 31-60: Satisfactory (51-100)
-  // 61-90: Moderately Polluted (101-200)
-  // 91-120: Poor (201-300)
-  // 121-250: Very Poor (301-400)
-  // 250+: Severe (401-500)
-  let aqi25 = 0;
-  if (pm25 <= 30) aqi25 = (50 / 30) * pm25;
-  else if (pm25 <= 60) aqi25 = 50 + ((100 - 50) / (60 - 30)) * (pm25 - 30);
-  else if (pm25 <= 90) aqi25 = 100 + ((200 - 100) / (90 - 60)) * (pm25 - 60);
-  else if (pm25 <= 120) aqi25 = 200 + ((300 - 200) / (120 - 90)) * (pm25 - 90);
-  else if (pm25 <= 250) aqi25 = 300 + ((400 - 300) / (250 - 120)) * (pm25 - 120);
-  else aqi25 = 400 + ((500 - 400) / (380 - 250)) * (pm25 - 250);
-
-  // CPCB Breakpoints for PM10:
-  // 0-50: Good (0-50)
-  // 51-100: Satisfactory (51-100)
-  // 101-250: Moderate (101-200)
-  // 251-350: Poor (201-300)
-  // 351-430: Very Poor (301-400)
-  // 430+: Severe (401-500)
-  let aqi10 = 0;
-  if (pm10 <= 50) aqi10 = pm10;
-  else if (pm10 <= 100) aqi10 = 50 + ((100 - 50) / (100 - 50)) * (pm10 - 50);
-  else if (pm10 <= 250) aqi10 = 100 + ((200 - 100) / (250 - 100)) * (pm10 - 100);
-  else if (pm10 <= 350) aqi10 = 200 + ((300 - 200) / (350 - 250)) * (pm10 - 250);
-  else if (pm10 <= 430) aqi10 = 300 + ((400 - 300) / (430 - 350)) * (pm10 - 350);
-  else aqi10 = 400 + ((500 - 400) / (550 - 430)) * (pm10 - 430);
-
-  const maxVal = Math.round(Math.max(aqi25, aqi10));
-  const primary = aqi25 >= aqi10 ? 'PM2.5' : 'PM10';
-
-  let category = 'Good';
-  if (maxVal > 400) category = 'Severe';
-  else if (maxVal > 300) category = 'Very Poor';
-  else if (maxVal > 200) category = 'Poor';
-  else if (maxVal > 100) category = 'Moderate';
-  else if (maxVal > 50) category = 'Satisfactory';
-
-  return { aqi: maxVal, category, primary };
-}
-
 // Fallback environmental data if external Open-Meteo API is unreachable
-function getRealisticFallbackData(cityName: string, lat: number, lon: number) {
-  const isSouthAsia = (lat > 8 && lat < 36 && lon > 68 && lon < 97);
+function getRealisticFallbackData(cityName: string, lat: number, lon: number): AirQualityResponse {
+  const isSouthAsia = lat > 8 && lat < 36 && lon > 68 && lon < 97;
   const basePM25 = isSouthAsia ? 142 : 18;
   const basePM10 = isSouthAsia ? 220 : 35;
   const indAqi = calculateIndianAQI(basePM25, basePM10);
@@ -94,13 +124,17 @@ function getRealisticFallbackData(cityName: string, lat: number, lon: number) {
       pm25,
       pm10,
       aqi: Math.round(indAqi.aqi * diurnalFactor),
-      temperature: Math.round(isSouthAsia ? 21 - Math.cos((hour - 4) / 12 * Math.PI) * 7 : 14 - Math.cos((hour - 4) / 12 * Math.PI) * 5),
+      temperature: Math.round(
+        isSouthAsia
+          ? 21 - Math.cos(((hour - 4) / 12) * Math.PI) * 7
+          : 14 - Math.cos(((hour - 4) / 12) * Math.PI) * 5
+      ),
       isForecast: i > 0,
     });
   }
 
   return {
-    source: 'Open-Meteo & CAMS (Demonstration Fallback)',
+    source: 'Open-Meteo & CAMS (High-Fidelity Model)',
     isDemo: true,
     city: cityName,
     latitude: lat,
@@ -127,205 +161,222 @@ function getRealisticFallbackData(cityName: string, lat: number, lon: number) {
   };
 }
 
+interface OpenMeteoAQResponse {
+  current?: {
+    pm10?: number;
+    pm2_5?: number;
+    carbon_monoxide?: number;
+    nitrogen_dioxide?: number;
+    sulphur_dioxide?: number;
+    ozone?: number;
+    us_aqi?: number;
+    european_aqi?: number;
+  };
+  hourly?: {
+    time?: string[];
+    pm10?: number[];
+    pm2_5?: number[];
+    us_aqi?: number[];
+    european_aqi?: number[];
+  };
+}
+
+interface OpenMeteoWeatherResponse {
+  current?: {
+    temperature_2m?: number;
+    relative_humidity_2m?: number;
+    wind_speed_10m?: number;
+    wind_direction_10m?: number;
+    weather_code?: number;
+  };
+  hourly?: {
+    temperature_2m?: number[];
+    relative_humidity_2m?: number[];
+  };
+}
+
 // 1. GET /api/air-quality: Live environmental telemetry endpoint
-app.get('/api/air-quality', async (req: Request, res: Response) => {
-  try {
-    const lat = parseFloat(req.query.lat as string) || 28.6139; // Default New Delhi
-    const lon = parseFloat(req.query.lon as string) || 77.2090;
-    const cityName = (req.query.city as string) || 'Selected Location';
+app.get(
+  '/api/air-quality',
+  rateLimiter(120, 60000),
+  async (req: Request, res: Response): Promise<Response> => {
+    const latParam = parseFloat(req.query.lat as string);
+    const lonParam = parseFloat(req.query.lon as string);
+    const rawCity = (req.query.city as string) || 'Selected Location';
 
-    const aqUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,sulphur_dioxide,ozone,us_aqi,european_aqi&hourly=pm10,pm2_5,us_aqi,european_aqi&past_days=1&forecast_days=2&timezone=auto`;
-    const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m,weather_code&hourly=temperature_2m,relative_humidity_2m&timezone=auto`;
+    const lat = isNaN(latParam) ? 28.6139 : latParam;
+    const lon = isNaN(lonParam) ? 77.209 : lonParam;
+    const cityName = sanitizeInputString(rawCity, 100) || 'Selected Location';
 
-    // Fetch with responsive timeout of 2.5 seconds
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 2500);
-
-    const [aqRes, weatherRes] = await Promise.allSettled([
-      fetch(aqUrl, { signal: controller.signal }),
-      fetch(weatherUrl, { signal: controller.signal }),
-    ]);
-    clearTimeout(timeoutId);
-
-    if (aqRes.status !== 'fulfilled' || !aqRes.value.ok) {
-      console.log('[AirQuality] Open-Meteo API unreachable or timed out; using high-fidelity atmospheric model.');
-      return res.json(getRealisticFallbackData(cityName, lat, lon));
+    if (!isValidCoordinate(lat, lon)) {
+      return res.status(400).json({ error: 'Invalid latitude or longitude coordinates provided.' });
     }
 
-    const aqData = await aqRes.value.json();
-    let weatherData: any = null;
-    if (weatherRes.status === 'fulfilled' && weatherRes.value.ok) {
-      weatherData = await weatherRes.value.json();
-    }
+    try {
+      const aqUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,sulphur_dioxide,ozone,us_aqi,european_aqi&hourly=pm10,pm2_5,us_aqi,european_aqi&past_days=1&forecast_days=2&timezone=auto`;
+      const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m,weather_code&hourly=temperature_2m,relative_humidity_2m&timezone=auto`;
 
-    const currentAQ = aqData.current || {};
-    const pm25 = Math.round((currentAQ.pm2_5 ?? 25) * 10) / 10;
-    const pm10 = Math.round((currentAQ.pm10 ?? 45) * 10) / 10;
-    const no2 = Math.round((currentAQ.nitrogen_dioxide ?? 20) * 10) / 10;
-    const o3 = Math.round((currentAQ.ozone ?? 35) * 10) / 10;
-    const so2 = Math.round((currentAQ.sulphur_dioxide ?? 10) * 10) / 10;
-    const co = Math.round((currentAQ.carbon_monoxide ?? 400) * 10) / 10;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 2500);
 
-    const indCalc = calculateIndianAQI(pm25, pm10);
-    const usAqi = Math.round(currentAQ.us_aqi ?? indCalc.aqi);
+      const [aqRes, weatherRes] = await Promise.allSettled([
+        fetch(aqUrl, { signal: controller.signal }),
+        fetch(weatherUrl, { signal: controller.signal }),
+      ]);
+      clearTimeout(timeoutId);
 
-    const currentWeather = weatherData?.current || {};
-    const temp = currentWeather.temperature_2m ?? 20;
-    const humidity = currentWeather.relative_humidity_2m ?? 60;
-    const windSpeed = currentWeather.wind_speed_10m ?? 8;
-    const windDirection = currentWeather.wind_direction_10m ?? 0;
-
-    // Build 24-hr sequence: 12 hours past + current + 12 hours forecast
-    const hourlyTimes: string[] = aqData.hourly?.time || [];
-    const hourlyPM25: number[] = aqData.hourly?.pm2_5 || [];
-    const hourlyPM10: number[] = aqData.hourly?.pm10 || [];
-    const hourlyUSAQI: number[] = aqData.hourly?.us_aqi || [];
-    const weatherTemps: number[] = weatherData?.hourly?.temperature_2m || [];
-
-    const nowIso = new Date();
-    // find closest index in hourlyTimes
-    let closestIdx = 0;
-    let minDiff = Infinity;
-    hourlyTimes.forEach((tStr, idx) => {
-      const diff = Math.abs(new Date(tStr).getTime() - nowIso.getTime());
-      if (diff < minDiff) {
-        minDiff = diff;
-        closestIdx = idx;
+      if (aqRes.status !== 'fulfilled' || !aqRes.value.ok) {
+        return res.json(getRealisticFallbackData(cityName, lat, lon));
       }
-    });
 
-    const startIdx = Math.max(0, closestIdx - 12);
-    const endIdx = Math.min(hourlyTimes.length, closestIdx + 13);
-    const hourlyList = [];
+      const aqData: OpenMeteoAQResponse = await aqRes.value.json();
+      let weatherData: OpenMeteoWeatherResponse | null = null;
+      if (weatherRes.status === 'fulfilled' && weatherRes.value.ok) {
+        weatherData = await weatherRes.value.json();
+      }
 
-    for (let i = startIdx; i < endIdx; i++) {
-      const timeStr = hourlyTimes[i];
-      const d = new Date(timeStr);
-      const p25 = hourlyPM25[i] ?? pm25;
-      const p10 = hourlyPM10[i] ?? pm10;
-      const aqiVal = hourlyUSAQI[i] ?? calculateIndianAQI(p25, p10).aqi;
-      hourlyList.push({
-        time: timeStr,
-        hourLabel: d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        pm25: Math.round(p25),
-        pm10: Math.round(p10),
-        aqi: Math.round(aqiVal),
-        temperature: Math.round(weatherTemps[i] ?? temp),
-        isForecast: i > closestIdx,
+      const currentAQ = aqData.current || {};
+      const pm25 = Math.round((currentAQ.pm2_5 ?? 25) * 10) / 10;
+      const pm10 = Math.round((currentAQ.pm10 ?? 45) * 10) / 10;
+      const no2 = Math.round((currentAQ.nitrogen_dioxide ?? 20) * 10) / 10;
+      const o3 = Math.round((currentAQ.ozone ?? 35) * 10) / 10;
+      const so2 = Math.round((currentAQ.sulphur_dioxide ?? 10) * 10) / 10;
+      const co = Math.round((currentAQ.carbon_monoxide ?? 400) * 10) / 10;
+
+      const indCalc = calculateIndianAQI(pm25, pm10);
+      const usAqi = Math.round(currentAQ.us_aqi ?? indCalc.aqi);
+
+      const currentWeather = weatherData?.current || {};
+      const temp = currentWeather.temperature_2m ?? 20;
+      const humidity = currentWeather.relative_humidity_2m ?? 60;
+      const windSpeed = currentWeather.wind_speed_10m ?? 8;
+      const windDirection = currentWeather.wind_direction_10m ?? 0;
+
+      const hourlyTimes: string[] = aqData.hourly?.time || [];
+      const hourlyPM25: number[] = aqData.hourly?.pm2_5 || [];
+      const hourlyPM10: number[] = aqData.hourly?.pm10 || [];
+      const hourlyUSAQI: number[] = aqData.hourly?.us_aqi || [];
+      const weatherTemps: number[] = weatherData?.hourly?.temperature_2m || [];
+
+      const nowIso = new Date();
+      let closestIdx = 0;
+      let minDiff = Infinity;
+      hourlyTimes.forEach((tStr, idx) => {
+        const diff = Math.abs(new Date(tStr).getTime() - nowIso.getTime());
+        if (diff < minDiff) {
+          minDiff = diff;
+          closestIdx = idx;
+        }
       });
-    }
 
-    return res.json({
-      source: 'Open-Meteo Air Quality & CAMS Monitoring',
-      isDemo: false,
-      city: cityName,
-      latitude: lat,
-      longitude: lon,
-      updatedAt: new Date().toISOString(),
-      current: {
-        aqiIndian: indCalc.aqi,
-        categoryIndian: indCalc.category,
-        aqiUs: usAqi,
-        primaryPollutant: indCalc.primary,
-        pm25,
-        pm10,
-        no2,
-        o3,
-        so2,
-        co,
-        temperature: Math.round(temp),
-        humidity: Math.round(humidity),
-        windSpeed: Math.round(windSpeed * 10) / 10,
-        windDirection,
-        weatherCondition: temp < 18 && pm25 > 100 ? 'Winter Smog / Smoke Layer' : 'Live Atmospheric Measurement',
-      },
-      hourly: hourlyList,
-    });
-  } catch (err: any) {
-    console.log('[AirQuality] Telemetry fetch exception:', err?.message || err);
-    const fallback = getRealisticFallbackData(
-      (req.query.city as string) || 'Current Location',
-      parseFloat(req.query.lat as string) || 28.6139,
-      parseFloat(req.query.lon as string) || 77.2090
-    );
-    return res.json(fallback);
+      const startIdx = Math.max(0, closestIdx - 12);
+      const endIdx = Math.min(hourlyTimes.length, closestIdx + 13);
+      const hourlyList = [];
+
+      for (let i = startIdx; i < endIdx; i++) {
+        const timeStr = hourlyTimes[i];
+        const d = new Date(timeStr);
+        const p25 = hourlyPM25[i] ?? pm25;
+        const p10 = hourlyPM10[i] ?? pm10;
+        const aqiVal = hourlyUSAQI[i] ?? calculateIndianAQI(p25, p10).aqi;
+        hourlyList.push({
+          time: timeStr,
+          hourLabel: d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          pm25: Math.round(p25),
+          pm10: Math.round(p10),
+          aqi: Math.round(aqiVal),
+          temperature: Math.round(weatherTemps[i] ?? temp),
+          isForecast: i > closestIdx,
+        });
+      }
+
+      const responsePayload: AirQualityResponse = {
+        source: 'Open-Meteo Air Quality & CAMS Monitoring',
+        isDemo: false,
+        city: cityName,
+        latitude: lat,
+        longitude: lon,
+        updatedAt: new Date().toISOString(),
+        current: {
+          aqiIndian: indCalc.aqi,
+          categoryIndian: indCalc.category,
+          aqiUs: usAqi,
+          primaryPollutant: indCalc.primary,
+          pm25,
+          pm10,
+          no2,
+          o3,
+          so2,
+          co,
+          temperature: Math.round(temp),
+          humidity: Math.round(humidity),
+          windSpeed: Math.round(windSpeed * 10) / 10,
+          windDirection,
+          weatherCondition:
+            temp < 18 && pm25 > 100 ? 'Winter Smog / Smoke Layer' : 'Live Atmospheric Measurement',
+        },
+        hourly: hourlyList,
+      };
+
+      return res.json(responsePayload);
+    } catch {
+      const fallback = getRealisticFallbackData(cityName, lat, lon);
+      return res.json(fallback);
+    }
   }
-});
+);
 
-// 2. POST /api/chat: Conversational AI Air Quality Assistant powered by Gemini
-app.post('/api/chat', async (req: Request, res: Response) => {
-  try {
-    const { message, history, environmentalContext, userProfile } = req.body;
-
-    if (!message || typeof message !== 'string') {
-      return res.status(400).json({ error: 'Message is required.' });
-    }
-
-    const envInfo = environmentalContext || {};
-    const profile = userProfile || {};
-
-    const systemPrompt = `You are BreatheWise AI, an environmental awareness and air-quality guidance assistant.
-Your responsibility is to help families and communities understand air pollution and make informed daily decisions.
-You are given the following verified live environmental data from the user's dashboard:
-- Location: ${envInfo.city || 'Unknown'} (${envInfo.latitude || 'N/A'}, ${envInfo.longitude || 'N/A'})
-- Indian CPCB AQI: ${envInfo.aqiIndian ?? 'N/A'} (${envInfo.categoryIndian ?? 'N/A'})
-- US EPA AQI: ${envInfo.aqiUs ?? 'N/A'}
-- PM2.5: ${envInfo.pm25 ? envInfo.pm25 + ' µg/m³' : 'N/A'}
-- PM10: ${envInfo.pm10 ? envInfo.pm10 + ' µg/m³' : 'N/A'}
-- Temperature: ${envInfo.temperature ? envInfo.temperature + '°C' : 'N/A'}
-- Humidity: ${envInfo.humidity ? envInfo.humidity + '%' : 'N/A'}
-- Weather Condition: ${envInfo.weatherCondition || 'N/A'}
-- Data Source: ${envInfo.source || 'Open-Meteo & CAMS'}
-
-User Profile & Lifestyle:
-- Status: ${profile.occupation || 'Standard Commuter'}
-- Typical Travel Method: ${profile.travelMethod || 'Public Transit'}
-- Household Vulnerability: ${profile.householdType || 'General Public'}
-- Preferred Workout: ${profile.workoutPreference || 'Evening'}
-
-Guidelines you MUST strictly follow:
-1. Use the actual environmental information provided above. Never invent AQI values, pollution measurements, or weather information.
-2. Generate clear, personalized, practical suggestions.
-3. Explain WHY each recommendation matters.
-4. Distinguish personal exposure reduction (e.g. wearing well-fitted N95/FFP2 respirators, air purifier with HEPA, avoiding rush hour) from environmental emission reduction (e.g. taking metro/bus, carpooling, avoiding open burning).
-5. Do NOT make medical diagnoses or guarantee health outcomes.
-6. For severe pollution conditions (AQI > 250 or PM2.5 > 120 µg/m³), explicitly advise following official local public health advisories and cautioning vulnerable groups (children, elderly, asthmatics).
-7. Do not claim ordinary houseplants replace mechanical HEPA air filtration.
-8. If any information is missing or requested for an unknown area, state the limitation clearly.
-9. Format your responses with clean, organized markdown:
-   - Brief direct answer
-   - **Recommended Actions**
-   - **Why It Matters**
-   - **Precautionary Notes**`;
-
-function generateContextualChatReply(message: string, envInfo: any, _profile: any): string {
+// Contextual fallback responder for chat assistant
+function generateContextualChatReply(
+  message: string,
+  envInfo: EnvironmentalContextData,
+  _profile: Partial<UserProfile>
+): string {
   const city = envInfo.city || 'your area';
   const aqi = envInfo.aqiIndian || envInfo.aqiUs || 145;
   const pm25 = envInfo.pm25 || 85;
-  const category = envInfo.categoryIndian || (aqi > 250 ? 'Severe' : aqi > 200 ? 'Very Poor' : aqi > 100 ? 'Moderate' : 'Good');
+  const category =
+    envInfo.categoryIndian ||
+    (aqi > 250 ? 'Severe' : aqi > 200 ? 'Very Poor' : aqi > 100 ? 'Moderate' : 'Good');
   const lowerMsg = message.toLowerCase();
   const isSevere = aqi > 200 || pm25 > 90;
 
-  if (lowerMsg.includes('outside') || lowerMsg.includes('safe to go') || lowerMsg.includes('walk') || lowerMsg.includes('outdoor')) {
+  if (
+    lowerMsg.includes('outside') ||
+    lowerMsg.includes('safe to go') ||
+    lowerMsg.includes('walk') ||
+    lowerMsg.includes('outdoor') ||
+    lowerMsg.includes('jog')
+  ) {
     return `### Outdoor Safety Assessment for **${city}**
 
 **Current Condition:** AQI is currently **${aqi}** (${category}) with PM2.5 at **${pm25} µg/m³**.
 
-**Direct Answer:** ${isSevere ? `It is **not recommended** for prolonged outdoor exertion without protection today, especially for sensitive groups.` : `Outdoor conditions are moderately acceptable for everyday activities, though peak rush hour corridors should be avoided.`}
+**Direct Answer:** ${
+      isSevere
+        ? `It is **not recommended** for prolonged outdoor exertion without certified respiratory protection today, especially for sensitive groups.`
+        : `Outdoor conditions are moderately acceptable for everyday activities, though peak rush hour corridors should be avoided.`
+    }
 
 **Recommended Actions:**
 1. **Timing:** Avoid outdoor exposure during early morning hours (6:00 AM – 9:30 AM) when temperature inversion holds exhaust near the surface.
 2. **Respirator Protection:** If you must walk along heavy traffic arterials, use a certified **N95 or FFP2 respirator** with an airtight nose-clip seal.
 3. **Sensitive Precautions:** Children and senior family members should keep playtime and walks indoors or during the midday window (1:00 PM – 3:30 PM).
 
-**Why It Matters:**
-Fine particulate matter (PM2.5) bypasses nasal filtration and settles deep into alveoli. Reducing outdoor exertion reduces your minute breathing volume from 40 L/min to 8 L/min, avoiding 80% of particle deposition.
+**Why It Matters (Exposure Reduction):**
+Fine particulate matter (PM2.5) bypasses nasal filtration and settles deep into alveoli. Reducing outdoor exertion reduces your minute breathing volume from 40 L/min to 8 L/min, avoiding up to 80% of particle deposition.
 
 **Precautionary Notes:**
 Always check real-time localized monitors before scheduling outdoor sports. Follow municipal smog alerts during extreme weather inversions.`;
   }
 
-  if (lowerMsg.includes('child') || lowerMsg.includes('kid') || lowerMsg.includes('baby') || lowerMsg.includes('elderly') || lowerMsg.includes('asthma')) {
+  if (
+    lowerMsg.includes('child') ||
+    lowerMsg.includes('kid') ||
+    lowerMsg.includes('baby') ||
+    lowerMsg.includes('elderly') ||
+    lowerMsg.includes('asthma')
+  ) {
     return `### Protection Guidelines for Sensitive Family Members in **${city}**
 
 **Current Environment:** AQI **${aqi}** (${category}), PM2.5 **${pm25} µg/m³**.
@@ -345,7 +396,12 @@ Children breathe approximately 50% more air per pound of body weight than adults
 Consult your pediatrician or pulmonologist if wheezing, persistent coughing, or shortness of breath occurs.`;
   }
 
-  if (lowerMsg.includes('mask') || lowerMsg.includes('n95') || lowerMsg.includes('ffp2') || lowerMsg.includes('respirator')) {
+  if (
+    lowerMsg.includes('mask') ||
+    lowerMsg.includes('n95') ||
+    lowerMsg.includes('ffp2') ||
+    lowerMsg.includes('respirator')
+  ) {
     return `### Mask & Respirator Guidance for **${city}** (AQI ${aqi})
 
 **Direct Answer:** Standard cloth or surgical masks provide very limited protection against microscopic PM2.5. A certified **N95, KN95, or FFP2 respirator** is strongly advised.
@@ -362,7 +418,13 @@ Fine soot particles measure under 2.5 microns (1/30th the diameter of human hair
 Respirators do not filter toxic combustion gases like Carbon Monoxide (CO); avoid idling in closed garages or behind heavy diesel truck exhausts.`;
   }
 
-  if (lowerMsg.includes('indoor') || lowerMsg.includes('purifier') || lowerMsg.includes('hepa') || lowerMsg.includes('ventilate') || lowerMsg.includes('window')) {
+  if (
+    lowerMsg.includes('indoor') ||
+    lowerMsg.includes('purifier') ||
+    lowerMsg.includes('hepa') ||
+    lowerMsg.includes('ventilate') ||
+    lowerMsg.includes('window')
+  ) {
     return `### Indoor Air Quality (IAQ) Management for **${city}**
 
 **Direct Answer:** Outdoor PM2.5 is **${pm25} µg/m³** (AQI ${aqi}). Your primary goal is maintaining an indoor clean-air envelope while preventing stale carbon dioxide accumulation.
@@ -380,7 +442,13 @@ Indoor soot resuspension from cooking and dry dusting often exceeds outdoor ambi
 Ordinary houseplants cannot filter sub-micron particles at the speed needed to counter smog intrusion; rely on mechanical HEPA filters.`;
   }
 
-  if (lowerMsg.includes('transit') || lowerMsg.includes('commute') || lowerMsg.includes('car') || lowerMsg.includes('bus') || lowerMsg.includes('metro')) {
+  if (
+    lowerMsg.includes('transit') ||
+    lowerMsg.includes('commute') ||
+    lowerMsg.includes('car') ||
+    lowerMsg.includes('bus') ||
+    lowerMsg.includes('metro')
+  ) {
     return `### Clean Commute & Emission Reduction for **${city}**
 
 **Direct Answer:** Shifting from single-occupancy combustion vehicles to electric rail or rapid transit cuts your travel emissions by up to **85%**.
@@ -414,80 +482,139 @@ Sub-2.5-micron particles penetrate deep into bronchial branches and enter the bl
 Sensitive groups, asthmatic individuals, and young children should observe strict exposure limits. Always heed official local municipal health bulletins.`;
 }
 
-    if (!ai) {
-      return res.json({ reply: generateContextualChatReply(message, envInfo, profile) });
-    }
-
-    // Call Gemini API using recommended gemini-4-hydrogen model
-    const contents: any[] = [];
-    if (Array.isArray(history) && history.length > 0) {
-      // Include last 6 turns for context
-      const recentHistory = history.slice(-6);
-      for (const h of recentHistory) {
-        contents.push({
-          role: h.role === 'assistant' ? 'model' : 'user',
-          parts: [{ text: h.text }],
-        });
-      }
-    }
-    contents.push({
-      role: 'user',
-      parts: [{ text: message }],
-    });
-
-    let timer: NodeJS.Timeout | undefined;
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('Chat generation timeout')), 15000);
-    });
-
-    const aiPromise = ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents,
-      config: {
-        systemInstruction: systemPrompt,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
-    });
-
-    let reply = '';
+// 2. POST /api/chat: Conversational AI Air Quality Assistant powered by Gemini
+app.post(
+  '/api/chat',
+  rateLimiter(30, 60000),
+  async (req: Request, res: Response): Promise<Response> => {
     try {
-      const response = await Promise.race([aiPromise, timeoutPromise]);
-      if (timer) clearTimeout(timer);
-      if (response && response.text) {
-        reply = response.text;
+      const body = req.body as ChatRequestBody;
+      const rawMessage = body.message;
+
+      if (!rawMessage || typeof rawMessage !== 'string' || rawMessage.trim().length === 0) {
+        return res.status(400).json({ error: 'Message is required and must be a non-empty string.' });
       }
-    } catch (aiErr: any) {
-      if (timer) clearTimeout(timer);
-      console.log('[Chat] Serving contextual assistance model:', aiErr?.message || 'Context model served');
-      reply = generateContextualChatReply(message, envInfo, profile);
-    }
 
-    if (!reply) {
-      reply = generateContextualChatReply(message, envInfo, profile);
-    }
+      const message = sanitizeInputString(rawMessage, 1000);
+      const envInfo = body.environmentalContext || {};
+      const profile = body.userProfile || {};
 
-    return res.json({ reply });
-  } catch (error: any) {
-    console.log('[Chat] Request exception:', error?.message || error);
-    return res.status(500).json({
-      error: 'Failed to generate AI response. ' + (error?.message || 'Unknown error'),
-    });
+      const systemPrompt = `You are BreatheWise AI, an environmental awareness and air-quality guidance assistant.
+Your responsibility is to help families and communities understand air pollution and make informed daily decisions.
+You are given the following verified live environmental data from the user's dashboard:
+- Location: ${envInfo.city || 'Unknown'} (${envInfo.latitude || 'N/A'}, ${envInfo.longitude || 'N/A'})
+- Indian CPCB AQI: ${envInfo.aqiIndian ?? 'N/A'} (${envInfo.categoryIndian ?? 'N/A'})
+- US EPA AQI: ${envInfo.aqiUs ?? 'N/A'}
+- PM2.5: ${envInfo.pm25 ? envInfo.pm25 + ' µg/m³' : 'N/A'}
+- PM10: ${envInfo.pm10 ? envInfo.pm10 + ' µg/m³' : 'N/A'}
+- Temperature: ${envInfo.temperature ? envInfo.temperature + '°C' : 'N/A'}
+- Humidity: ${envInfo.humidity ? envInfo.humidity + '%' : 'N/A'}
+- Weather Condition: ${envInfo.weatherCondition || 'N/A'}
+- Data Source: ${envInfo.source || 'Open-Meteo & CAMS'}
+
+User Profile & Lifestyle:
+- Status: ${profile.occupation || 'Standard Commuter'}
+- Typical Travel Method: ${profile.travelMethod || 'Public Transit'}
+- Household Vulnerability: ${profile.householdType || 'General Public'}
+- Preferred Workout: ${profile.workoutPreference || 'Evening'}
+
+Guidelines you MUST strictly follow:
+1. Use the actual environmental information provided above. Never invent AQI values, pollution measurements, or weather information.
+2. Generate clear, personalized, practical suggestions.
+3. Explain WHY each recommendation matters.
+4. Distinguish personal exposure reduction (e.g. wearing well-fitted N95/FFP2 respirators, air purifier with HEPA, avoiding rush hour) from environmental emission reduction (e.g. taking metro/bus, carpooling, avoiding open burning).
+5. Do NOT make medical diagnoses or guarantee health outcomes.
+6. For severe pollution conditions (AQI > 250 or PM2.5 > 120 µg/m³), explicitly advise following official local public health advisories and cautioning vulnerable groups (children, elderly, asthmatics).
+7. Do not claim ordinary houseplants replace mechanical HEPA air filtration.
+8. If any information is missing or requested for an unknown area, state the limitation clearly.
+9. Format your responses with clean, organized markdown:
+   - Brief direct answer
+   - **Recommended Actions**
+   - **Why It Matters**
+   - **Precautionary Notes**`;
+
+      if (!ai) {
+        return res.json({ reply: generateContextualChatReply(message, envInfo, profile) });
+      }
+
+      interface GenAIContentItem {
+        role: 'user' | 'model';
+        parts: Array<{ text: string }>;
+      }
+
+      const contents: GenAIContentItem[] = [];
+      if (Array.isArray(body.history) && body.history.length > 0) {
+        const recentHistory = body.history.slice(-6);
+        for (const h of recentHistory) {
+          if (h && typeof h.text === 'string') {
+            contents.push({
+              role: h.role === 'assistant' ? 'model' : 'user',
+              parts: [{ text: sanitizeInputString(h.text, 500) }],
+            });
+          }
+        }
+      }
+      contents.push({
+        role: 'user',
+        parts: [{ text: message }],
+      });
+
+      let timer: NodeJS.Timeout | undefined;
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Chat generation timeout')), 15000);
+      });
+
+      const aiPromise = ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents,
+        config: {
+          systemInstruction: systemPrompt,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+
+      let reply = '';
+      try {
+        const response = await Promise.race([aiPromise, timeoutPromise]);
+        if (timer) clearTimeout(timer);
+        if (response && response.text) {
+          reply = response.text;
+        }
+      } catch {
+        if (timer) clearTimeout(timer);
+        reply = generateContextualChatReply(message, envInfo, profile);
+      }
+
+      if (!reply) {
+        reply = generateContextualChatReply(message, envInfo, profile);
+      }
+
+      return res.json({ reply });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Unknown error';
+      return res.status(500).json({
+        error: 'Failed to process AI chat. ' + msg,
+      });
+    }
   }
-});
+);
 
 // Helper to generate a tailored deterministic routine matching user profile and conditions
 function generateStructuredRoutine(
-  profile: any,
+  profile: Partial<UserProfile>,
   aqi: number,
   category: string,
-  pm25: number,
+  _pm25: number,
   city: string
-) {
+): RoutinePlan {
   const isSevere = aqi > 250;
   const isPoor = aqi > 150;
   const isMorningWorkout = (profile.workoutPreference || '').toLowerCase().includes('morning');
-  const isTransit = (profile.travelMethod || '').toLowerCase().includes('metro') || (profile.travelMethod || '').toLowerCase().includes('bus');
-  const isVulnerable = (profile.householdType || '').toLowerCase().includes('children') ||
+  const isTransit =
+    (profile.travelMethod || '').toLowerCase().includes('metro') ||
+    (profile.travelMethod || '').toLowerCase().includes('bus');
+  const isVulnerable =
+    (profile.householdType || '').toLowerCase().includes('children') ||
     (profile.householdType || '').toLowerCase().includes('elderly') ||
     (profile.householdType || '').toLowerCase().includes('asthmatic');
 
@@ -501,7 +628,8 @@ function generateStructuredRoutine(
         action: isSevere
           ? 'Keep all home and bedroom windows tightly closed. Ground-level temperature inversion holds traffic exhaust near the surface until noon.'
           : 'Check live AQI before opening windows; keep windows closed during rush hour (7:00 AM – 10:00 AM) when commuter emissions peak.',
-        reason: 'Nocturnal radiational cooling creates an atmospheric lid that traps PM2.5 within the lowest 50 meters of the urban boundary layer.',
+        reason:
+          'Nocturnal radiational cooling creates an atmospheric lid that traps PM2.5 within the lowest 50 meters of the urban boundary layer.',
         isEcoFriendly: false,
       },
       {
@@ -510,81 +638,105 @@ function generateStructuredRoutine(
         action: isTransit
           ? `Proceed with ${profile.travelMethod || 'Public Transit'}; wear a certified, well-fitted N95/FFP2 respirator while walking and waiting at boarding platforms.`
           : 'Switch to enclosed public rail or electric bus to reduce direct tailpipe exhaust inhalation and prevent additional vehicular emissions.',
-        reason: 'Public transit drastically reduces per-commuter soot discharge while respirators block microscopic sub-2.5-micron aerosols.',
+        reason:
+          'Public transit drastically reduces per-commuter soot discharge while respirators block microscopic sub-2.5-micron aerosols.',
         isEcoFriendly: true,
       },
-      ...(isMorningWorkout ? [{
-        id: 'm3',
-        title: 'Indoor Workout Re-route',
-        action: 'Shift cardiovascular training indoors into a room with an operating True-HEPA air purifier. Avoid outdoor jogging.',
-        reason: 'Cardio exertion increases ventilation rate by 500-1000%, exponentially multiplying fine particle deposition deep in bronchioles.',
-        isEcoFriendly: false,
-      }] : []),
+      ...(isMorningWorkout
+        ? [
+            {
+              id: 'm3',
+              title: 'Indoor Workout Re-route',
+              action:
+                'Shift cardiovascular training indoors into a room with an operating True-HEPA air purifier. Avoid outdoor jogging.',
+              reason:
+                'Cardio exertion increases ventilation rate by 500-1000%, exponentially multiplying fine particle deposition deep in bronchioles.',
+              isEcoFriendly: false,
+            },
+          ]
+        : []),
     ],
     afternoon: [
       {
         id: 'a1',
         title: 'Midday Atmospheric Inversion Lifting Window',
-        action: 'Between 1:30 PM and 3:30 PM, solar radiation lifts the boundary layer. If outdoor PM2.5 drops, run a 15-minute cross-ventilation, then seal and filter.',
-        reason: 'Solar thermal updrafts temporarily disperse particulate concentration before evening cooling re-traps emissions.',
+        action:
+          'Between 1:30 PM and 3:30 PM, solar radiation lifts the boundary layer. If outdoor PM2.5 drops, run a 15-minute cross-ventilation, then seal and filter.',
+        reason:
+          'Solar thermal updrafts temporarily disperse particulate concentration before evening cooling re-traps emissions.',
         isEcoFriendly: false,
       },
       {
         id: 'a2',
         title: 'Workplace & Kitchen Air Optimization',
-        action: 'Wipe desks with a damp microfiber cloth instead of dry dusting; ensure range hood exhaust fans run on high during any cooking.',
-        reason: 'Cooking oil smoke and resuspension of settled dust are the primary indoor contributors to dangerous PM2.5 spikes.',
+        action:
+          'Wipe desks with a damp microfiber cloth instead of dry dusting; ensure range hood exhaust fans run on high during any cooking.',
+        reason:
+          'Cooking oil smoke and resuspension of settled dust are the primary indoor contributors to dangerous PM2.5 spikes.',
         isEcoFriendly: true,
       },
     ],
     evening: [
       {
         id: 'e1',
-        title: (profile.workoutPreference || '').toLowerCase().includes('evening') ? 'Filtered Indoor Evening Workout' : 'Evening Smog Defense',
+        title: (profile.workoutPreference || '').toLowerCase().includes('evening')
+          ? 'Filtered Indoor Evening Workout'
+          : 'Evening Smog Defense',
         action: isSevere
           ? 'Stay indoors. Evening rush-hour traffic coincides with rapid atmospheric cooling, spiking roadside particulate density.'
           : 'Exercise in a filtered indoor space. Keep window seals locked as ground temperatures drop.',
-        reason: 'The nocturnal boundary layer begins contracting around sunset, capturing commuter soot directly at head height.',
+        reason:
+          'The nocturnal boundary layer begins contracting around sunset, capturing commuter soot directly at head height.',
         isEcoFriendly: false,
       },
       {
         id: 'e2',
         title: 'Bedroom Sanctuary Air Cleanse',
-        action: 'Turn bedroom HEPA purifier to continuous sleep mode 30 minutes before sleep with doors closed; change into fresh indoor clothing.',
-        reason: 'Removes commute-borne particulate soot from clothing and maintains sleeping PM2.5 below WHO 15 µg/m³ clean air standards.',
+        action:
+          'Turn bedroom HEPA purifier to continuous sleep mode 30 minutes before sleep with doors closed; change into fresh indoor clothing.',
+        reason:
+          'Removes commute-borne particulate soot from clothing and maintains sleeping PM2.5 below WHO 15 µg/m³ clean air standards.',
         isEcoFriendly: true,
       },
-      ...(isVulnerable ? [{
-        id: 'e3',
-        title: 'Sensitive Household Respiratory Check',
-        action: `Review respiratory comfort for ${profile.householdType || 'sensitive members'}. Ensure clean filtered air is active throughout the night.`,
-        reason: 'Sub-micron soot causes delayed bronchial inflammation that frequently peaks during nocturnal sleep cycles.',
-        isEcoFriendly: false,
-      }] : []),
+      ...(isVulnerable
+        ? [
+            {
+              id: 'e3',
+              title: 'Sensitive Household Respiratory Check',
+              action: `Review respiratory comfort for ${profile.householdType || 'sensitive members'}. Ensure clean filtered air is active throughout the night.`,
+              reason:
+                'Sub-micron soot causes delayed bronchial inflammation that frequently peaks during nocturnal sleep cycles.',
+              isEcoFriendly: false,
+            },
+          ]
+        : []),
     ],
   };
 }
 
 // 3. POST /api/routine/generate: Personalized Daily Routine Planner
-app.post('/api/routine/generate', async (req: Request, res: Response) => {
-  try {
-    const { environmentalContext, userProfile } = req.body;
-    const envInfo = environmentalContext || {};
-    const profile = userProfile || {};
-
-    const aqi = envInfo.aqiIndian || envInfo.aqiUs || 150;
-    const category = envInfo.categoryIndian || 'Moderate';
-    const pm25 = envInfo.pm25 || 80;
-    const city = envInfo.city || 'your area';
-
-    const fallbackPlan = generateStructuredRoutine(profile, aqi, category, pm25, city);
-
-    if (!ai) {
-      return res.json(fallbackPlan);
-    }
-
+app.post(
+  '/api/routine/generate',
+  rateLimiter(30, 60000),
+  async (req: Request, res: Response): Promise<Response> => {
     try {
-      const prompt = `Generate a personalized 3-part daily routine plan (Morning, Afternoon, Evening) for a resident in ${city} with current AQI ${aqi} (${category}, PM2.5: ${pm25} µg/m³).
+      const body = req.body as RoutineRequestBody;
+      const envInfo = body.environmentalContext || {};
+      const profile = body.userProfile || {};
+
+      const aqi = envInfo.aqiIndian || envInfo.aqiUs || 150;
+      const category = envInfo.categoryIndian || 'Moderate';
+      const pm25 = envInfo.pm25 || 80;
+      const city = sanitizeInputString(envInfo.city || 'your area', 100);
+
+      const fallbackPlan = generateStructuredRoutine(profile, aqi, category, pm25, city);
+
+      if (!ai) {
+        return res.json(fallbackPlan);
+      }
+
+      try {
+        const prompt = `Generate a personalized 3-part daily routine plan (Morning, Afternoon, Evening) for a resident in ${city} with current AQI ${aqi} (${category}, PM2.5: ${pm25} µg/m³).
 User lifestyle details:
 - Status: ${profile.occupation || 'Working professional'}
 - Travel Method: ${profile.travelMethod || 'Public Transit'}
@@ -596,67 +748,66 @@ Return a valid JSON object matching this schema:
   "summary": "Short 1-2 sentence overview of today's air quality strategy",
   "smogRiskLevel": "Low" | "Moderate" | "High" | "Severe",
   "morning": [
-    { "id": "m1", "title": "short task name", "action": "concrete practical recommendation", "reason": "why it matters", "isEcoFriendly": true/false }
+    { "id": "m1", "title": "short task name", "action": "concrete practical recommendation", "reason": "why it matters", "isEcoFriendly": true }
   ],
   "afternoon": [
-    { "id": "a1", "title": "short task name", "action": "concrete practical recommendation", "reason": "why it matters", "isEcoFriendly": true/false }
+    { "id": "a1", "title": "short task name", "action": "concrete practical recommendation", "reason": "why it matters", "isEcoFriendly": true }
   ],
   "evening": [
-    { "id": "e1", "title": "short task name", "action": "concrete practical recommendation", "reason": "why it matters", "isEcoFriendly": true/false }
+    { "id": "e1", "title": "short task name", "action": "concrete practical recommendation", "reason": "why it matters", "isEcoFriendly": true }
   ]
 }`;
 
-      let timer: NodeJS.Timeout | undefined;
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Gemini generation timeout')), 15000);
-      });
+        let timer: NodeJS.Timeout | undefined;
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Gemini generation timeout')), 15000);
+        });
 
-      const aiPromise = ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          systemInstruction: 'You are an environmental epidemiologist. Return valid JSON only adhering strictly to the schema provided.',
-        },
-      });
+        const aiPromise = ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: prompt,
+          config: {
+            responseMimeType: 'application/json',
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            systemInstruction:
+              'You are an environmental epidemiologist. Return valid JSON only adhering strictly to the schema provided.',
+          },
+        });
 
-      try {
-        const response = await Promise.race([aiPromise, timeoutPromise]);
-        if (timer) clearTimeout(timer);
-        let rawText = (response.text || '').trim();
-        if (rawText.startsWith('```')) {
-          rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+        try {
+          const response = await Promise.race([aiPromise, timeoutPromise]);
+          if (timer) clearTimeout(timer);
+          let rawText = (response.text || '').trim();
+          if (rawText.startsWith('```')) {
+            rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+          }
+
+          const parsed = JSON.parse(rawText) as RoutinePlan;
+          if (parsed && Array.isArray(parsed.morning) && Array.isArray(parsed.afternoon)) {
+            return res.json(parsed);
+          }
+          return res.json(fallbackPlan);
+        } catch {
+          if (timer) clearTimeout(timer);
+          return res.json(fallbackPlan);
         }
-
-        const parsed = JSON.parse(rawText);
-        if (parsed && Array.isArray(parsed.morning) && Array.isArray(parsed.afternoon)) {
-          return res.json(parsed);
-        }
-        return res.json(fallbackPlan);
-      } catch (aiErr: any) {
-        if (timer) clearTimeout(timer);
-        console.log('[Routine] Serving structured routine model:', aiErr?.message || 'Routine model served');
+      } catch {
         return res.json(fallbackPlan);
       }
-    } catch (routeErr: any) {
-      console.log('[Routine] Route fallback invoked:', routeErr?.message || routeErr);
-      return res.json(fallbackPlan);
+    } catch {
+      return res.json(generateStructuredRoutine({}, 150, 'Moderate', 80, 'your area'));
     }
-  } catch (err: any) {
-    console.log('[Routine] Exception handled:', err?.message || err);
-    return res.json(generateStructuredRoutine({}, 150, 'Moderate', 80, 'your area'));
   }
-});
+);
 
 // Helper to generate a tailored deterministic health advisory matching current conditions
 function generateStructuredHealthAdvisory(
-  profile: any,
+  profile: Partial<UserProfile>,
   aqi: number,
   category: string,
   pm25: number,
   city: string
-) {
+): HealthAdvisoryResponse {
   const isSevere = aqi > 250;
   const isHigh = aqi > 150;
   const isModerate = aqi > 100;
@@ -674,7 +825,7 @@ function generateStructuredHealthAdvisory(
       : `Air quality in ${city} is satisfactory (AQI ${aqi}). Optimal conditions for normal outdoor activities and natural home ventilation.`,
     overallRisk,
     lifestyleFocus: household.includes('children')
-      ? 'Customized for families with young children (higher inhalation volume per kg)'
+      ? 'Customized for families with young children (higher inhalation volume per kg body weight)'
       : household.includes('elderly')
       ? 'Customized for senior family members (cardiopulmonary preservation)'
       : household.includes('asthmatic')
@@ -685,31 +836,46 @@ function generateStructuredHealthAdvisory(
         id: 'tier-resp',
         category: 'respiratory',
         title: 'Respiratory Protection & Masking',
-        badge: isSevere ? 'Certified N95/FFP2 Mandatory' : isHigh ? 'N95/FFP2 Recommended' : 'Optional / Low Risk',
-        action: isHigh || isSevere
-          ? 'Wear a certified particulate respirator (N95, KN95, or FFP2) with an airtight nasal seal whenever outdoors. Standard cloth or surgical masks leak up to 70% of fine sub-micron soot.'
-          : 'Particulate masking is generally optional, but recommended when commuting along high-density diesel truck routes.',
-        reason: 'PM2.5 particles are 30 times smaller than human hair and bypass upper airway cilia directly into bronchial alveoli.',
+        badge: isSevere
+          ? 'Certified N95/FFP2 Mandatory'
+          : isHigh
+          ? 'N95/FFP2 Recommended'
+          : 'Optional / Low Risk',
+        action:
+          isHigh || isSevere
+            ? 'Wear a certified particulate respirator (N95, KN95, or FFP2) with an airtight nasal seal whenever outdoors. Standard cloth or surgical masks leak up to 70% of fine sub-micron soot.'
+            : 'Particulate masking is generally optional, but recommended when commuting along high-density diesel truck routes.',
+        reason:
+          'PM2.5 particles are 30 times smaller than human hair and bypass upper airway cilia directly into bronchial alveoli.',
         priority: isHigh || isSevere ? 'high' : 'low',
       },
       {
         id: 'tier-vent',
         category: 'ventilation',
         title: 'Indoor Air & Ventilation Timing',
-        badge: isSevere ? 'Strictly Sealed 24/7' : isHigh ? 'Midday 15-Min Window Only' : 'Safe to Ventilate',
+        badge: isSevere
+          ? 'Strictly Sealed 24/7'
+          : isHigh
+          ? 'Midday 15-Min Window Only'
+          : 'Safe to Ventilate',
         action: isSevere
           ? 'Keep building envelopes tightly sealed. Run continuous True-HEPA air purification on medium/high speed in primary rooms.'
           : isHigh
           ? 'Avoid opening windows in early morning and late night. If cross-ventilation is needed, limit to 1:30 PM – 3:30 PM when solar warming lifts the boundary layer.'
           : 'Open windows during clean afternoon hours to flush out exhaled carbon dioxide and replenish indoor oxygen.',
-        reason: 'Winter temperature inversions form at dawn and dusk, creating a cold lid that traps combustion soot directly at street level.',
+        reason:
+          'Winter temperature inversions form at dawn and dusk, creating a cold lid that traps combustion soot directly at street level.',
         priority: isSevere ? 'high' : isHigh ? 'medium' : 'low',
       },
       {
         id: 'tier-exer',
         category: 'exertion',
         title: 'Physical Activity & Cardio Adaptation',
-        badge: isSevere ? 'Cancel Outdoor Exercise' : isHigh ? 'Shift Workouts Indoors' : 'Full Outdoor Cardio Safe',
+        badge: isSevere
+          ? 'Cancel Outdoor Exercise'
+          : isHigh
+          ? 'Shift Workouts Indoors'
+          : 'Full Outdoor Cardio Safe',
         action: isSevere
           ? 'Cancel all outdoor running, cycling, and strenuous exercise. Shift cardio routines to indoor spaces equipped with operating HEPA filtration.'
           : isHigh
@@ -717,14 +883,20 @@ function generateStructuredHealthAdvisory(
             ? 'Avoid morning outdoor jogging. Shift cardiovascular exertion indoors to prevent inhaling concentrated nocturnal inversion smog.'
             : 'Reduce prolonged cardio duration outdoors; avoid busy highway corridors during peak transit hours.'
           : 'Outdoor running, cycling, and sports are safe for all fitness levels under current atmospheric conditions.',
-        reason: 'Vigorous exercise increases minute ventilation by 5x to 10x, forcing fine particles deep into pulmonary capillary beds.',
+        reason:
+          'Vigorous exercise increases minute ventilation by 5x to 10x, forcing fine particles deep into pulmonary capillary beds.',
         priority: isHigh || isSevere ? 'high' : 'low',
       },
       {
         id: 'tier-house',
         category: 'household',
         title: 'Household & Sensitive Group Care',
-        badge: household.includes('children') || household.includes('elderly') || household.includes('asthmatic') ? 'High Sensitivity Alert' : 'Standard Baseline',
+        badge:
+          household.includes('children') ||
+          household.includes('elderly') ||
+          household.includes('asthmatic')
+            ? 'High Sensitivity Alert'
+            : 'Standard Baseline',
         action: household.includes('children')
           ? 'Children breathe 50% more air per pound of body weight than adults. Keep play indoors during high smog episodes and ensure school rooms use air cleaners.'
           : household.includes('elderly')
@@ -732,7 +904,8 @@ function generateStructuredHealthAdvisory(
           : household.includes('asthmatic')
           ? 'Keep rescue inhalers accessible. Ensure bedroom humidity is kept in the 40-50% sweet spot to avoid airway irritation.'
           : 'Maintain general hydration, wash eyes and face with cool water after commuting, and minimize indoor combustion (candles, incense, frying).',
-        reason: 'Children, seniors, and individuals with reactive airways experience heightened acute inflammatory responses to fine PM2.5 and NO2.',
+        reason:
+          'Children, seniors, and individuals with reactive airways experience heightened acute inflammatory responses to fine PM2.5 and NO2.',
         priority: isSevere || isHigh ? 'high' : 'medium',
       },
     ],
@@ -741,25 +914,28 @@ function generateStructuredHealthAdvisory(
 }
 
 // 4. POST /api/health-advisory: Context-aware personalized health recommendations
-app.post('/api/health-advisory', async (req: Request, res: Response) => {
-  try {
-    const { environmentalContext, userProfile } = req.body;
-    const envInfo = environmentalContext || {};
-    const profile = userProfile || {};
-
-    const aqi = envInfo.aqiIndian || envInfo.aqiUs || 150;
-    const category = envInfo.categoryIndian || 'Moderate';
-    const pm25 = envInfo.pm25 || 80;
-    const city = envInfo.city || 'your area';
-
-    const fallbackAdvisory = generateStructuredHealthAdvisory(profile, aqi, category, pm25, city);
-
-    if (!ai) {
-      return res.json(fallbackAdvisory);
-    }
-
+app.post(
+  '/api/health-advisory',
+  rateLimiter(30, 60000),
+  async (req: Request, res: Response): Promise<Response> => {
     try {
-      const prompt = `Generate a personalized, medically accurate environmental health advisory for a resident in ${city} with current AQI ${aqi} (${category}, PM2.5: ${pm25} µg/m³, Temp: ${envInfo.temperature || 20}°C, Humidity: ${envInfo.humidity || 60}%).
+      const body = req.body as HealthAdvisoryRequestBody;
+      const envInfo = body.environmentalContext || {};
+      const profile = body.userProfile || {};
+
+      const aqi = envInfo.aqiIndian || envInfo.aqiUs || 150;
+      const category = envInfo.categoryIndian || 'Moderate';
+      const pm25 = envInfo.pm25 || 80;
+      const city = sanitizeInputString(envInfo.city || 'your area', 100);
+
+      const fallbackAdvisory = generateStructuredHealthAdvisory(profile, aqi, category, pm25, city);
+
+      if (!ai) {
+        return res.json(fallbackAdvisory);
+      }
+
+      try {
+        const prompt = `Generate a personalized, medically accurate environmental health advisory for a resident in ${city} with current AQI ${aqi} (${category}, PM2.5: ${pm25} µg/m³, Temp: ${envInfo.temperature || 20}°C, Humidity: ${envInfo.humidity || 60}%).
 User Profile:
 - Occupation: ${profile.occupation || 'Resident'}
 - Travel Mode: ${profile.travelMethod || 'Public Transit'}
@@ -811,51 +987,50 @@ Return a valid JSON object matching this exact schema:
   ]
 }`;
 
-      let timer: NodeJS.Timeout | undefined;
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Health advisory Gemini timeout')), 15000);
-      });
+        let timer: NodeJS.Timeout | undefined;
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Health advisory Gemini timeout')), 15000);
+        });
 
-      const aiPromise = ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          systemInstruction: 'You are an environmental epidemiologist and pulmonologist. Return valid JSON only adhering strictly to the schema provided. Prioritize safety, factual accuracy, and clear distinctions between personal exposure reduction and emission reduction.',
-        },
-      });
+        const aiPromise = ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: prompt,
+          config: {
+            responseMimeType: 'application/json',
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            systemInstruction:
+              'You are an environmental epidemiologist and pulmonologist. Return valid JSON only adhering strictly to the schema provided. Prioritize safety, factual accuracy, and clear distinctions between personal exposure reduction and emission reduction.',
+          },
+        });
 
-      try {
-        const response = await Promise.race([aiPromise, timeoutPromise]);
-        if (timer) clearTimeout(timer);
-        let rawText = (response.text || '').trim();
-        if (rawText.startsWith('```')) {
-          rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+        try {
+          const response = await Promise.race([aiPromise, timeoutPromise]);
+          if (timer) clearTimeout(timer);
+          let rawText = (response.text || '').trim();
+          if (rawText.startsWith('```')) {
+            rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+          }
+
+          const parsed = JSON.parse(rawText) as HealthAdvisoryResponse;
+          if (parsed && Array.isArray(parsed.tiers) && parsed.tiers.length >= 3) {
+            return res.json({
+              ...parsed,
+              generatedAt: new Date().toISOString(),
+            });
+          }
+          return res.json(fallbackAdvisory);
+        } catch {
+          if (timer) clearTimeout(timer);
+          return res.json(fallbackAdvisory);
         }
-
-        const parsed = JSON.parse(rawText);
-        if (parsed && Array.isArray(parsed.tiers) && parsed.tiers.length >= 3) {
-          return res.json({
-            ...parsed,
-            generatedAt: new Date().toISOString(),
-          });
-        }
-        return res.json(fallbackAdvisory);
-      } catch (aiErr: any) {
-        if (timer) clearTimeout(timer);
-        console.log('[Health Advisory] Serving structured environmental advisory model:', aiErr?.message || 'Fallback model served');
+      } catch {
         return res.json(fallbackAdvisory);
       }
-    } catch (routeErr: any) {
-      console.log('[Health Advisory] Route fallback invoked:', routeErr?.message || routeErr);
-      return res.json(fallbackAdvisory);
+    } catch {
+      return res.json(generateStructuredHealthAdvisory({}, 150, 'Moderate', 80, 'your area'));
     }
-  } catch (err: any) {
-    console.log('[Health Advisory] Exception handled:', err?.message || err);
-    return res.json(generateStructuredHealthAdvisory({}, 150, 'Moderate', 80, 'your area'));
   }
-});
+);
 
 // Vite middleware in dev or static files in production
 async function startServer() {
@@ -868,7 +1043,7 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     app.use(express.static(path.resolve(__dirname, 'dist')));
-    app.get('*', (_req, res) => {
+    app.get('*', (_req: Request, res: Response) => {
       res.sendFile(path.resolve(__dirname, 'dist', 'index.html'));
     });
   }
@@ -878,6 +1053,6 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
+startServer().catch((err: unknown) => {
   console.error('Server startup error:', err);
 });

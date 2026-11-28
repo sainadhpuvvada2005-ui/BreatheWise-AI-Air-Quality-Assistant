@@ -143,10 +143,11 @@ export const IndoorAirTab: React.FC<IndoorAirTabProps> = ({ airData }) => {
             </h3>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
               <div>
-                <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                <label htmlFor="indoor-pm25-field" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
                   Indoor PM2.5 (µg/m³)
                 </label>
                 <input
+                  id="indoor-pm25-field"
                   type="number"
                   step="0.1"
                   value={pm25Input}
@@ -157,10 +158,11 @@ export const IndoorAirTab: React.FC<IndoorAirTabProps> = ({ airData }) => {
               </div>
 
               <div>
-                <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                <label htmlFor="indoor-co2-field" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
                   CO2 Concentration (ppm)
                 </label>
                 <input
+                  id="indoor-co2-field"
                   type="number"
                   value={co2Input}
                   onChange={(e) => setCo2Input(e.target.value)}
@@ -170,10 +172,11 @@ export const IndoorAirTab: React.FC<IndoorAirTabProps> = ({ airData }) => {
               </div>
 
               <div>
-                <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                <label htmlFor="indoor-humidity-field" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
                   Relative Humidity (%)
                 </label>
                 <input
+                  id="indoor-humidity-field"
                   type="number"
                   value={humidityInput}
                   onChange={(e) => setHumidityInput(e.target.value)}
@@ -183,10 +186,11 @@ export const IndoorAirTab: React.FC<IndoorAirTabProps> = ({ airData }) => {
               </div>
 
               <div>
-                <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                <label htmlFor="indoor-temp-field" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
                   Room Temp (°C)
                 </label>
                 <input
+                  id="indoor-temp-field"
                   type="number"
                   value={tempInput}
                   onChange={(e) => setTempInput(e.target.value)}
@@ -375,8 +379,9 @@ export const IndoorAirTab: React.FC<IndoorAirTabProps> = ({ airData }) => {
             </h4>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] text-slate-500 mb-1">Room Area (sq ft)</label>
+                <label htmlFor="cadr-room-area" className="block text-[11px] text-slate-500 mb-1">Room Area (sq ft)</label>
                 <input
+                  id="cadr-room-area"
                   type="number"
                   value={roomArea}
                   onChange={(e) => setRoomArea(parseInt(e.target.value) || 100)}
@@ -384,8 +389,9 @@ export const IndoorAirTab: React.FC<IndoorAirTabProps> = ({ airData }) => {
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-500 mb-1">Ceiling Height (ft)</label>
+                <label htmlFor="cadr-ceiling-height" className="block text-[11px] text-slate-500 mb-1">Ceiling Height (ft)</label>
                 <input
+                  id="cadr-ceiling-height"
                   type="number"
                   value={ceilingHeight}
                   onChange={(e) => setCeilingHeight(parseInt(e.target.value) || 8)}

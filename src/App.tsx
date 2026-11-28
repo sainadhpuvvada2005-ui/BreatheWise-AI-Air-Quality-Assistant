@@ -32,6 +32,14 @@ export default function App() {
   });
 
   const [locationModalOpen, setLocationModalOpen] = useState(false);
+  const [chatInitialPrompt, setChatInitialPrompt] = useState<string>('');
+
+  const handleNavigateTab = (tab: string, initialPrompt?: string) => {
+    if (initialPrompt) {
+      setChatInitialPrompt(initialPrompt);
+    }
+    setCurrentTab(tab);
+  };
 
   // Active coordinates & city name
   const [activeCity, setActiveCity] = useState<string>(profile.defaultCity || 'New Delhi');
@@ -76,9 +84,10 @@ export default function App() {
       }
       const data: AirQualityResponse = await res.json();
       setAirData(data);
-    } catch (err: any) {
-      console.log('[AirQuality] Atmospheric stream notice:', err?.message || err);
-      setApiError(err.message || 'Could not fetch live atmospheric stream.');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Could not fetch live atmospheric stream.';
+      console.log('[AirQuality] Atmospheric stream notice:', msg);
+      setApiError(msg);
     } finally {
       setIsLoading(false);
     }
@@ -197,7 +206,7 @@ export default function App() {
             profile={profile}
             standard={profile.aqiStandard}
             onOpenLocation={() => setLocationModalOpen(true)}
-            onNavigateTab={setCurrentTab}
+            onNavigateTab={handleNavigateTab}
             onToggleStandard={handleToggleStandard}
           />
         )}
@@ -207,6 +216,8 @@ export default function App() {
             airData={airData}
             profile={profile}
             standard={profile.aqiStandard}
+            initialPrompt={chatInitialPrompt}
+            onClearInitialPrompt={() => setChatInitialPrompt('')}
           />
         )}
 
@@ -223,7 +234,7 @@ export default function App() {
         )}
 
         {currentTab === 'transit' && (
-          <TransportTab onNavigateTab={setCurrentTab} />
+          <TransportTab onNavigateTab={handleNavigateTab} />
         )}
 
         {currentTab === 'tracker' && (

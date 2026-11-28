@@ -58,8 +58,29 @@ describe('AQI Utilities & Calculations', () => {
     expect(usHazardous.label).toContain('Hazardous');
   });
 
-  it('contains comprehensive global and smog-prone preset cities', () => {
+  it('gracefully handles extreme and out-of-range AQI values', () => {
+    // AQI > 500 should return most severe category
+    const extremeInd = getCategoryInfo(650, 'indian');
+    expect(extremeInd.label).toBe('Severe');
+
+    const extremeUs = getCategoryInfo(750, 'us');
+    expect(extremeUs.label).toContain('Hazardous');
+
+    // Negative AQI should default to lowest or fallback category
+    const negInd = getCategoryInfo(-10, 'indian');
+    expect(negInd).toBeDefined();
+  });
+
+  it('contains comprehensive global and smog-prone preset cities with valid coordinates', () => {
     expect(PRESET_CITIES.length).toBeGreaterThanOrEqual(10);
+    PRESET_CITIES.forEach((city) => {
+      expect(city.name.length).toBeGreaterThan(2);
+      expect(city.lat).toBeGreaterThanOrEqual(-90);
+      expect(city.lat).toBeLessThanOrEqual(90);
+      expect(city.lon).toBeGreaterThanOrEqual(-180);
+      expect(city.lon).toBeLessThanOrEqual(180);
+    });
+
     const newDelhi = PRESET_CITIES.find((c) => c.name === 'New Delhi');
     expect(newDelhi).toBeDefined();
     expect(newDelhi?.lat).toBeCloseTo(28.6139, 2);

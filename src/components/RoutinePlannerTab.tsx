@@ -409,12 +409,15 @@ export const RoutinePlannerTab: React.FC<RoutinePlannerTabProps> = ({
               >
                 <button
                   type="button"
-                  className="mt-0.5 text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
+                  role="checkbox"
+                  aria-checked={Boolean(task.completed)}
+                  aria-label={task.completed ? `Mark ${task.title} as incomplete` : `Mark ${task.title} as completed`}
+                  className="mt-0.5 text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors focus-visible:ring-2 focus-visible:ring-emerald-500 rounded"
                 >
                   {task.completed ? (
-                    <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                   ) : (
-                    <Circle className="w-5 h-5" />
+                    <Circle className="w-5 h-5" aria-hidden="true" />
                   )}
                 </button>
 
@@ -480,12 +483,15 @@ export const RoutinePlannerTab: React.FC<RoutinePlannerTabProps> = ({
               >
                 <button
                   type="button"
-                  className="mt-0.5 text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
+                  role="checkbox"
+                  aria-checked={Boolean(task.completed)}
+                  aria-label={task.completed ? `Mark ${task.title} as incomplete` : `Mark ${task.title} as completed`}
+                  className="mt-0.5 text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors focus-visible:ring-2 focus-visible:ring-emerald-500 rounded"
                 >
                   {task.completed ? (
-                    <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                   ) : (
-                    <Circle className="w-5 h-5" />
+                    <Circle className="w-5 h-5" aria-hidden="true" />
                   )}
                 </button>
 
@@ -551,12 +557,15 @@ export const RoutinePlannerTab: React.FC<RoutinePlannerTabProps> = ({
               >
                 <button
                   type="button"
-                  className="mt-0.5 text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
+                  role="checkbox"
+                  aria-checked={Boolean(task.completed)}
+                  aria-label={task.completed ? `Mark ${task.title} as incomplete` : `Mark ${task.title} as completed`}
+                  className="mt-0.5 text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors focus-visible:ring-2 focus-visible:ring-emerald-500 rounded"
                 >
                   {task.completed ? (
-                    <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                   ) : (
-                    <Circle className="w-5 h-5" />
+                    <Circle className="w-5 h-5" aria-hidden="true" />
                   )}
                 </button>
 

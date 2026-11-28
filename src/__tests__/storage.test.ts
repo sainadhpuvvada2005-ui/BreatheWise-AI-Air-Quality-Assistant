@@ -22,7 +22,10 @@ const createLocalStorageMock = () => {
 };
 
 if (typeof globalThis.localStorage === 'undefined') {
-  (globalThis as any).localStorage = createLocalStorageMock();
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: createLocalStorageMock(),
+    writable: true,
+  });
 }
 
 import {
@@ -31,12 +34,14 @@ import {
   DEFAULT_PROFILE,
   loadIndoorReading,
   saveIndoorReading,
+  loadRoutine,
+  saveRoutine,
   loadChallenges,
   saveChallenges,
   loadImpactRecords,
   saveImpactRecords,
 } from '../utils/storage';
-import { UserProfile } from '../types';
+import { UserProfile, RoutinePlan, IndoorReading } from '../types';
 
 describe('Local State & Storage Persistence', () => {
   beforeEach(() => {
@@ -64,6 +69,41 @@ describe('Local State & Storage Persistence', () => {
     expect(reloaded.name).toBe('Dr. Priya Sharma');
     expect(reloaded.defaultCity).toBe('Mumbai');
     expect(reloaded.householdType).toBe('Asthmatic / Sensitive');
+  });
+
+  it('persists and retrieves indoor air sensor readings', () => {
+    const testReading: IndoorReading = {
+      pm25: 18,
+      co2: 720,
+      humidity: 46,
+      temp: 21,
+      hasPhysicalMonitor: true,
+      lastUpdated: new Date().toISOString(),
+    };
+
+    saveIndoorReading(testReading);
+    const loaded = loadIndoorReading();
+
+    expect(loaded.pm25).toBe(18);
+    expect(loaded.co2).toBe(720);
+    expect(loaded.hasPhysicalMonitor).toBe(true);
+  });
+
+  it('persists and retrieves circadian daily routine plans', () => {
+    const testPlan: RoutinePlan = {
+      summary: 'Test routine plan',
+      smogRiskLevel: 'High',
+      morning: [{ id: 'm1', title: 'Window Check', action: 'Seal windows', reason: 'Morning inversion', isEcoFriendly: false }],
+      afternoon: [{ id: 'a1', title: 'Midday vent', action: 'Open 15 min', reason: 'Boundary lifting', isEcoFriendly: false }],
+      evening: [{ id: 'e1', title: 'HEPA sleep', action: 'Turn on HEPA', reason: 'Overnight clean air', isEcoFriendly: true }],
+    };
+
+    saveRoutine(testPlan);
+    const loaded = loadRoutine();
+
+    expect(loaded).toBeDefined();
+    expect(loaded?.summary).toBe('Test routine plan');
+    expect(loaded?.morning).toHaveLength(1);
   });
 
   it('persists and updates community challenges progress', () => {
@@ -98,9 +138,17 @@ describe('Local State & Storage Persistence', () => {
     expect(reloaded[0].co2SavedKg).toBe(3.2);
   });
 
-  it('handles corrupted localStorage JSON gracefully', () => {
+  it('handles corrupted localStorage JSON gracefully across all store items', () => {
     localStorage.setItem('breathewise_user_profile', 'invalid-json{{{');
     const profile = loadProfile();
     expect(profile).toEqual(DEFAULT_PROFILE);
+
+    localStorage.setItem('breathewise_routine_plan', 'corrupt-routine{{{');
+    const routine = loadRoutine();
+    expect(routine).toBeNull();
+
+    localStorage.setItem('breathewise_indoor_reading', 'corrupt-indoor{{{');
+    const indoor = loadIndoorReading();
+    expect(indoor.pm25).toBe(35);
   });
 });
